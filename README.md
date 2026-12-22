@@ -1,2 +1,52 @@
-# pip-extension
-small project, mainly based on google's picture-in-picture extension
+# PiP Sync – Picture-in-Picture for Videos
+
+A Chrome (Manifest V3) extension, based on Google's picture-in-picture
+extension, that pops the video on the current page into a floating window
+you can move and resize.
+
+- **Toolbar button** or **Alt+P**: toggles Picture-in-Picture on the main
+  video of the tab (the largest playing video, across iframes).
+- Works on YouTube, Vimeo, Netflix and most other sites that use `<video>`.
+- Needs only `activeTab`, `scripting` and `storage`: it reads nothing until
+  you click it.
+
+## The fix: PiP stays in sync when you click "next"
+
+With other PiP extensions, if the YouTube tab is **visible** but not full
+screen (for example side by side with another window), clicking the next
+video leaves the floating window stuck on the old video. YouTube changes
+videos without loading a new page: it puts new media into the same `<video>`
+element or replaces the element, and the PiP window stays tied to what it was
+first given.
+
+Once you start PiP, this extension keeps a small controller on the page that
+watches for track changes (media `loadstart`/`play` events, YouTube's
+`yt-navigate-finish`, and URL changes) and re-binds the window:
+
+| What the page does                  | What PiP Sync does                                                         |
+| ----------------------------------- | -------------------------------------------------------------------------- |
+| New source in the same element      | Moves PiP to a hidden placeholder for a moment and back, so Chrome re-attaches the window to the new media |
+| Next video in a different element   | Moves PiP to the new element (no reload of the window)                     |
+| Removes the element (PiP closes)    | Reopens PiP on the new video, using the click that started it              |
+| You close the floating window       | Stops following: it won't pop back up                                      |
+
+Muted hover previews (such as on YouTube's home page) never take the window.
+
+The re-attach step can be turned off on the extension's options page if you
+see a flicker you don't want.
+
+## Install (developer mode)
+
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked** and pick this folder.
+3. Pin the extension, open a video, and click the icon (or press Alt+P).
+
+To change the shortcut, go to `chrome://extensions/shortcuts`.
+
+## Files
+
+- `manifest.json`: extension manifest (MV3).
+- `background.js`: on toolbar click or shortcut, injects `content.js` into every frame.
+- `content.js`: picks the video, toggles PiP, and keeps it in sync.
+- `options.html`, `options.js`: the re-sync setting.
+- `icons/`: toolbar icons.
