@@ -7,8 +7,25 @@ you can move and resize.
 - **Toolbar button** or **Alt+P**: toggles Picture-in-Picture on the main
   video of the tab (the largest playing video, across iframes).
 - Works on YouTube, Vimeo, Netflix and most other sites that use `<video>`.
+- **Volume slider**: hover the volume button in the floating window. Scrolling
+  over the window or pressing the up and down arrows also changes the volume,
+  and clicking the button still mutes.
 - Needs only `activeTab`, `scripting` and `storage`: it reads nothing until
   you click it.
+
+## Two kinds of floating window
+
+Chrome draws the regular Picture-in-Picture window itself, and extensions can't
+add a slider to it. So by default PiP Sync opens its own window (Chrome's
+Document Picture-in-Picture), which shows a live copy of the video and controls
+the original on the page. It falls back to Chrome's window, without the slider,
+for:
+
+- copy-protected video (such as Netflix),
+- videos inside an embedded frame,
+- video files from another site that Chrome won't let the extension copy.
+
+To always use Chrome's window, turn the slider window off on the options page.
 
 ## The fix: PiP stays in sync when you click "next"
 
@@ -21,7 +38,8 @@ first given.
 
 Once you start PiP, this extension keeps a small controller on the page that
 watches for track changes (media `loadstart`/`play` events and YouTube's
-`yt-navigate-finish`) and re-binds the window:
+`yt-navigate-finish`). The slider window is simply pointed at the new video.
+Chrome's window has to be re-bound:
 
 | What the page does                  | What PiP Sync does                                                         |
 | ----------------------------------- | -------------------------------------------------------------------------- |
@@ -52,5 +70,6 @@ To change the shortcut, go to `chrome://extensions/shortcuts`.
 - `manifest.json`: extension manifest (MV3).
 - `background.js`: on toolbar click or shortcut, injects `content.js` into every frame.
 - `content.js`: picks the video, toggles PiP, and keeps it in sync.
+- `player.js`: the floating window with the volume slider.
 - `options.html`, `options.js`: the re-sync setting.
 - `icons/`: toolbar icons.
