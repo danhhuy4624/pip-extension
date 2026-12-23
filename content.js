@@ -50,7 +50,6 @@
     srcKey: "", // identity of the source shown when PiP was bound
     needsRebind: false, // source changed under the PiP element
     reacquireUntil: 0, // PiP was lost because the page removed the element
-    href: location.href,
     timer: 0,
   };
 
@@ -188,6 +187,15 @@
     state.switching++;
     try {
       const ph = await getPlaceholder();
+      // Creating the placeholder takes a moment. If the page unloaded the
+      // video meanwhile, Chrome would refuse to move the window back to it, so
+      // leave the window alone; "loadeddata" triggers another sync.
+      if (v.readyState < 2) {
+        state.needsRebind = true;
+        return;
+      }
+      // The window may also have been closed or moved in the meantime.
+      if (!state.wanted || document.pictureInPictureElement !== v) return;
       await ph.requestPictureInPicture();
       await v.requestPictureInPicture();
       bind(v);
@@ -198,7 +206,7 @@
         await v.requestPictureInPicture();
         bind(v);
       } catch (_) {
-        /* handled by leave/reacquire logic */
+        /* sync() moves the window off the placeholder once a video is ready */
       }
     } finally {
       setTimeout(() => state.switching--, 300);
@@ -222,7 +230,17 @@
     if (!state.wanted || state.switching > 0) return;
     const current = document.pictureInPictureElement;
 
-    if (!current || current === placeholder) {
+    if (current && current === placeholder) {
+      // A rebind could not move the window back because the page was unloading
+      // the video. Left here, the window's buttons would control the blank
+      // placeholder, so keep trying (every tick and media event). No gesture is
+      // needed while a PiP window is open.
+      const v = usable(state.video) ? state.video : bestVideo();
+      if (v) enter(v);
+      return;
+    }
+
+    if (!current) {
       // PiP was lost because the page tore down the element. Re-open it on
       // the new video while we still have the gesture from the user's click.
       if (state.reacquireUntil > Date.now()) {
@@ -259,10 +277,6 @@
   }
 
   function tick() {
-    if (location.href !== state.href) {
-      state.href = location.href;
-      if (document.pictureInPictureElement) state.needsRebind = true;
-    }
     sync("tick");
   }
 
@@ -314,7 +328,7 @@
     e.__pipSyncSeen = true;
     setTimeout(() => {
       if (state.switching > 0 || document.pictureInPictureElement) return;
-      if (left === placeholder || !state.wanted) return;
+      if (!state.wanted) return;
       if (left.isConnected && state.reacquireUntil < Date.now()) {
         // The user closed the floating window.
         state.wanted = false;
@@ -339,12 +353,11 @@
   window.addEventListener("keyup", onGesture, true);
 
   // YouTube fires these on in-page navigation (they reach isolated worlds as
-  // DOM events). Other sites are covered by the URL check in tick().
+  // DOM events). They only prompt a check: the old video is often still loaded
+  // at this point, so the window is refreshed once the source really changes.
   ["yt-navigate-finish", "yt-page-data-updated", "popstate"].forEach((t) =>
     window.addEventListener(t, () => {
       if (!state.wanted) return;
-      state.href = location.href;
-      if (document.pictureInPictureElement) state.needsRebind = true;
       setTimeout(() => sync(t), 300);
       setTimeout(() => sync(t), 1500);
     })
