@@ -20,8 +20,8 @@ element or replaces the element, and the PiP window stays tied to what it was
 first given.
 
 Once you start PiP, this extension keeps a small controller on the page that
-watches for track changes (media `loadstart`/`play` events, YouTube's
-`yt-navigate-finish`, and URL changes) and re-binds the window:
+watches for track changes (media `loadstart`/`play` events and YouTube's
+`yt-navigate-finish`) and re-binds the window:
 
 | What the page does                  | What PiP Sync does                                                         |
 | ----------------------------------- | -------------------------------------------------------------------------- |
@@ -29,6 +29,10 @@ watches for track changes (media `loadstart`/`play` events, YouTube's
 | Next video in a different element   | Moves PiP to the new element (no reload of the window)                     |
 | Removes the element (PiP closes)    | Reopens PiP on the new video, using the click that started it              |
 | You close the floating window       | Stops following: it won't pop back up                                      |
+
+If the page unloads the video during that hand-over, the window would be left on
+the placeholder and its buttons would do nothing, so the extension keeps trying
+until the window is back on the real video.
 
 Muted hover previews (such as on YouTube's home page) never take the window.
 
