@@ -101,11 +101,11 @@
   // Sizes here are of the picture area, without the bar Chrome draws on top.
 
   const DEFAULT_AREA = 480 * 270;
-  // Chrome's limits for a size set by a script, with its bar and borders. The
-  // user can drag the window larger than that.
+  // Chrome's limits for a size set by an extension, with its bar and borders.
   const MIN_WIDTH = 240;
   const MAX_SIDE = 0.8; // of the screen's width and height
   const MAX_AREA = 0.25; // of the screen's area
+  const RESIZE_END_MS = 120; // no size change for this long: the drag is over
   const SIZE_KEY = "pipSyncWindowSize";
 
   const ratioOf = (v) => (v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9);
@@ -172,7 +172,8 @@
     let chosen = null; // volume picked in this window, kept for the next video
     let settleUntil = 0; // the page may reset the volume until then
     let levelTimer = 0;
-    let fitted = null; // last size at which the window had the video's shape
+    let fitted = null; // last bounds at which the window had the video's shape
+    let resizeTimer = 0;
 
     // -------------------------------------------------------------- layout
 
@@ -434,48 +435,81 @@
 
     // -------------------------------------------------------------- window
 
-    const windowSize = () => ({ width: win.innerWidth, height: win.innerHeight });
+    const bounds = () => ({ x: win.screenX, y: win.screenY, width: win.innerWidth, height: win.innerHeight });
 
-    function onResize() {
-      const size = windowSize();
-      if (!size.width || !size.height) return;
-      saveSize(size);
-      if (fits(size, ratioOf(source))) fitted = size;
+    function noteBounds() {
+      const now = bounds();
+      if (!now.width || !now.height) return;
+      saveSize({ width: now.width, height: now.height });
+      if (fits(now, ratioOf(source))) fitted = now;
     }
 
-    // Give the window the video's shape. Chrome allows one resize per click or
-    // key press, in the window or on the page, and none without. So this runs
-    // when the video changes, which works if a click caused it, and otherwise
-    // on the next click or key press in the window.
-    function fitWindow() {
-      if (!source.videoWidth || !win.navigator.userActivation.isActive) return;
+    // Correcting the size during a drag would fight the mouse, so wait until it
+    // stops.
+    function onResize() {
+      noteBounds();
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(fitWindow, RESIZE_END_MS);
+    }
+
+    // Give the window the video's shape, after the user resized it or when a
+    // video of another shape starts.
+    async function fitWindow() {
+      if (!source.videoWidth) return;
       const ratio = ratioOf(source);
-      const now = windowSize();
-      if (fits(now, ratio)) return;
+      const now = bounds();
+      if (!now.width || !now.height || fits(now, ratio)) return;
+      const resized = fitted && (now.width !== fitted.width || now.height !== fitted.height);
 
       // Same area for a video of another shape. If the user resized the window,
       // keep the side they changed the most.
       let width = Math.sqrt(now.width * now.height * ratio);
-      if (fitted && (now.width !== fitted.width || now.height !== fitted.height)) {
+      if (resized) {
         const byWidth = Math.abs(Math.log(now.width / fitted.width));
         const byHeight = Math.abs(Math.log(now.height / fitted.height));
         width = byWidth >= byHeight ? now.width : now.height * ratio;
       }
       const frame = { width: win.outerWidth - now.width, height: win.outerHeight - now.height };
       const size = sizeFor(ratio, width, frame);
-      // Larger than a script may make it: keep the user's size rather than
-      // shrink the picture.
-      const shown = Math.min(now.width, now.height * ratio);
-      if (size.width < width - 2 && size.width < shown - 2) return;
+
+      // Which edges stay: those the user did not drag, or else those nearest to
+      // the side of the screen the window is on. Always keep it on the screen.
+      const place = (pos, side, screenPos, screenSide) => {
+        const end = now[pos] + now[side];
+        const keepEnd = resized
+          ? Math.abs(now[pos] - fitted[pos]) > 2 && Math.abs(end - fitted[pos] - fitted[side]) <= 2
+          : now[pos] + end > 2 * screenPos + screenSide;
+        const start = keepEnd ? end - size[side] : now[pos];
+        return Math.max(screenPos, Math.min(start, screenPos + screenSide - size[side] - frame[side]));
+      };
+      const s = win.screen;
+      await setBounds({
+        left: Math.round(place("x", "width", s.availLeft, s.availWidth)),
+        top: Math.round(place("y", "height", s.availTop, s.availHeight)),
+        width: size.width + frame.width,
+        height: size.height + frame.height,
+      });
+    }
+
+    // The page itself may only resize the window right after a click or key
+    // press; background.js can do it at any time.
+    async function setBounds(b) {
       try {
-        win.resizeTo(size.width + frame.width, size.height + frame.height);
+        if (await chrome.runtime.sendMessage({ type: "setWindowBounds", bounds: b })) return;
+      } catch (_) {
+        /* the extension was reloaded or updated since this page was opened */
+      }
+      if (!win.navigator.userActivation.isActive) return;
+      try {
+        win.resizeTo(b.width, b.height);
       } catch (err) {
         console.debug("PiP Sync: cannot resize the window", err);
       }
     }
 
     win.addEventListener("resize", onResize);
-    // On window, so these run after the controls have handled the event.
+    // Another chance when background.js could not do it. On window, so these run
+    // after the controls have handled the event.
     win.addEventListener("click", fitWindow);
     win.addEventListener("keydown", fitWindow);
 
@@ -508,6 +542,7 @@
       "pagehide",
       () => {
         clearTimeout(levelTimer);
+        clearTimeout(resizeTimer);
         if (unbind) unbind();
         stopStream();
         onClose();
@@ -516,14 +551,17 @@
     );
 
     attach(video);
-    onResize();
+    noteBounds();
 
     return {
       get video() {
         return source;
       },
       attach,
-      refresh,
+      refresh() {
+        refresh();
+        noteBounds(); // moving the window sends no event
+      },
       close: () => win.close(),
     };
   }

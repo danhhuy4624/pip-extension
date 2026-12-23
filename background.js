@@ -13,3 +13,19 @@ chrome.action.onClicked.addListener((tab) => {
     })
     .catch((err) => console.warn("PiP Sync: cannot run on this page:", err && err.message));
 });
+
+// player.js asks to resize its floating window. Chrome lets a page do that only
+// after a click, but not an extension. The floating window is the one that is
+// always on top; Chrome has at most one.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || message.type !== "setWindowBounds") return;
+  (async () => {
+    const win = (await chrome.windows.getAll()).find((w) => w.alwaysOnTop);
+    if (win) await chrome.windows.update(win.id, message.bounds);
+    return !!win;
+  })().then(sendResponse, (err) => {
+    console.debug("PiP Sync: cannot resize the window", err);
+    sendResponse(false);
+  });
+  return true; // the answer comes later
+});
