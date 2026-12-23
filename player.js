@@ -95,15 +95,72 @@
     return v.captureStream();
   }
 
+  // ---------------------------------------------------------------- window size
+  //
+  // The window should have the shape of the video, so there are no empty bands.
+  // Sizes here are of the picture area, without the bar Chrome draws on top.
+
+  const DEFAULT_AREA = 480 * 270;
+  // Chrome's limits for a size set by a script, with its bar and borders. The
+  // user can drag the window larger than that.
+  const MIN_WIDTH = 240;
+  const MAX_SIDE = 0.8; // of the screen's width and height
+  const MAX_AREA = 0.25; // of the screen's area
+  const SIZE_KEY = "pipSyncWindowSize";
+
+  const ratioOf = (v) => (v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9);
+
+  // A pixel or two is rounding, also between the qualities of one video.
+  const fits = (size, ratio) =>
+    Math.abs(size.width - size.height * ratio) <= 2 || Math.abs(size.height - size.width / ratio) <= 2;
+
+  // The size of shape `ratio` nearest to `width` that Chrome allows. Going over
+  // its limits would make Chrome pick a size of a slightly different shape.
+  function sizeFor(ratio, width, frame) {
+    const maxWidth = screen.availWidth * MAX_SIDE - frame.width;
+    const maxHeight = screen.availHeight * MAX_SIDE - frame.height;
+    // The w for which (w + frame.width) * (w / ratio + frame.height) = area.
+    const area = screen.availWidth * screen.availHeight * MAX_AREA;
+    const b = frame.width + frame.height * ratio;
+    const c = (frame.width * frame.height - area) * ratio;
+    const areaWidth = (Math.sqrt(b * b - 4 * c) - b) / 2;
+    const w = Math.min(Math.max(width, MIN_WIDTH), maxWidth, maxHeight * ratio, areaWidth);
+    return { width: Math.round(w), height: Math.round(w / ratio) };
+  }
+
+  // Chrome reopens the window at its last place and size, per tab and site.
+  // sessionStorage lives just as long, so it tells us what that size will be.
+  function loadSize() {
+    try {
+      const size = JSON.parse(sessionStorage.getItem(SIZE_KEY));
+      return size && size.width > 0 && size.height > 0 ? size : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveSize(size) {
+    try {
+      sessionStorage.setItem(SIZE_KEY, JSON.stringify(size));
+    } catch (_) {
+      /* storage blocked: the window just opens at its default size */
+    }
+  }
+
   // Opens the window on `video`. Rejects if that is not possible here.
   // `onClose` runs once when the window goes away, whoever closed it.
   async function open(video, onClose) {
     let stream = capture(video);
-    const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
-    const width = ratio >= 1 ? 480 : 270;
+    const ratio = ratioOf(video);
+    const last = loadSize();
+    const area = last ? last.width * last.height : DEFAULT_AREA;
     let win;
     try {
-      win = await documentPictureInPicture.requestWindow({ width, height: Math.round(width / ratio) });
+      win = await documentPictureInPicture.requestWindow({
+        ...sizeFor(ratio, Math.sqrt(area * ratio), { width: 16, height: 48 }),
+        // The last size would be wrong for a video of another shape.
+        preferInitialWindowPlacement: !(last && fits(last, ratio)),
+      });
     } catch (err) {
       stopStream();
       throw err;
@@ -115,6 +172,7 @@
     let chosen = null; // volume picked in this window, kept for the next video
     let settleUntil = 0; // the page may reset the volume until then
     let levelTimer = 0;
+    let fitted = null; // last size at which the window had the video's shape
 
     // -------------------------------------------------------------- layout
 
@@ -348,6 +406,7 @@
         pause: showPlaying,
         ended: showPlaying,
         volumechange: onVolumeChange,
+        resize: fitWindow, // the picture's size changed
         // The next video starts loading; attach() follows once it is ready.
         emptied: () => (settleUntil = Date.now() + LOAD_MS),
       };
@@ -362,6 +421,7 @@
       hideStillOnFrame();
       if (chosen) applyChosen();
       refresh();
+      fitWindow();
     }
 
     function refresh() {
@@ -373,6 +433,51 @@
     }
 
     // -------------------------------------------------------------- window
+
+    const windowSize = () => ({ width: win.innerWidth, height: win.innerHeight });
+
+    function onResize() {
+      const size = windowSize();
+      if (!size.width || !size.height) return;
+      saveSize(size);
+      if (fits(size, ratioOf(source))) fitted = size;
+    }
+
+    // Give the window the video's shape. Chrome allows one resize per click or
+    // key press, in the window or on the page, and none without. So this runs
+    // when the video changes, which works if a click caused it, and otherwise
+    // on the next click or key press in the window.
+    function fitWindow() {
+      if (!source.videoWidth || !win.navigator.userActivation.isActive) return;
+      const ratio = ratioOf(source);
+      const now = windowSize();
+      if (fits(now, ratio)) return;
+
+      // Same area for a video of another shape. If the user resized the window,
+      // keep the side they changed the most.
+      let width = Math.sqrt(now.width * now.height * ratio);
+      if (fitted && (now.width !== fitted.width || now.height !== fitted.height)) {
+        const byWidth = Math.abs(Math.log(now.width / fitted.width));
+        const byHeight = Math.abs(Math.log(now.height / fitted.height));
+        width = byWidth >= byHeight ? now.width : now.height * ratio;
+      }
+      const frame = { width: win.outerWidth - now.width, height: win.outerHeight - now.height };
+      const size = sizeFor(ratio, width, frame);
+      // Larger than a script may make it: keep the user's size rather than
+      // shrink the picture.
+      const shown = Math.min(now.width, now.height * ratio);
+      if (size.width < width - 2 && size.width < shown - 2) return;
+      try {
+        win.resizeTo(size.width + frame.width, size.height + frame.height);
+      } catch (err) {
+        console.debug("PiP Sync: cannot resize the window", err);
+      }
+    }
+
+    win.addEventListener("resize", onResize);
+    // On window, so these run after the controls have handled the event.
+    win.addEventListener("click", fitWindow);
+    win.addEventListener("keydown", fitWindow);
 
     doc.addEventListener(
       "wheel",
@@ -411,6 +516,7 @@
     );
 
     attach(video);
+    onResize();
 
     return {
       get video() {

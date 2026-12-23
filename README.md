@@ -10,6 +10,13 @@ you can move and resize.
 - **Volume slider**: hover the volume button in the floating window. Scrolling
   over the window or pressing the up and down arrows also changes the volume,
   and clicking the button still mutes.
+- **Takes the video's shape**: the slider window opens without empty bands,
+  whether the video is wide, square or vertical. Chrome only lets it change size
+  on a click or key press, so after you drag its edge, or when the next video
+  starts by itself in another shape, it snaps into shape the next time you click
+  or press a key in it. A window you drag larger than about a quarter of the
+  screen keeps the size you gave it, because Chrome won't let the extension
+  set one that large.
 - Needs only `activeTab`, `scripting` and `storage`: it reads nothing until
   you click it.
 
