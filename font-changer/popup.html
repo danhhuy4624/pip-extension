@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Font Changer</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Font Changer</h1>
+        <label class="switch"><input type="checkbox" id="enabled" /> On</label>
+      </header>
+
+      <section>
+        <h2>Font</h2>
+        <div class="row" id="picker">
+          <select id="font" aria-label="Font"></select>
+          <button id="remove" type="button">Remove</button>
+        </div>
+        <p id="preview">The quick brown fox 0123</p>
+        <button id="upload" type="button" class="primary">Upload a font</button>
+        <input type="file" id="file" accept=".ttf,.otf,.woff,.woff2" hidden />
+        <p class="hint">TTF, OTF, WOFF or WOFF2. You can also drop a file here.</p>
+        <p id="error" role="alert"></p>
+      </section>
+
+      <section>
+        <h2>Use it on</h2>
+        <label><input type="radio" name="mode" value="all" /> All sites</label>
+        <label><input type="radio" name="mode" value="only" /> Only these sites</label>
+        <div id="only">
+          <ul id="sites"></ul>
+          <button id="add-current" type="button"></button>
+          <form class="row" id="add">
+            <input id="site" placeholder="youtube.com" aria-label="Site to add" autocomplete="off" spellcheck="false" />
+            <button>Add</button>
+          </form>
+          <p id="site-error" role="alert"></p>
+        </div>
+      </section>
+
+      <a id="open-tab" href="popup.html" target="_blank">Open in a tab</a>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
