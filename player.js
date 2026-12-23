@@ -1,0 +1,425 @@
+// PiP Sync's own floating window (Document Picture-in-Picture).
+//
+// Chrome draws the regular video Picture-in-Picture window itself, and its
+// volume button can only mute. This window is drawn here, so it can have a
+// volume slider. The page's video stays where it is: the window shows a live
+// copy of its picture (captureStream) and the controls act on the original,
+// which also keeps playing the sound.
+//
+// content.js decides which video to show and falls back to Chrome's window
+// where this one is not possible (iframes, copy-protected video).
+(() => {
+  "use strict";
+  if (window.__pipSyncPlayer) return;
+
+  const SKIP_S = 10;
+  const VOLUME_STEP = 0.05;
+  const SETTLE_MS = 3000;
+  const LOAD_MS = 10000;
+
+  const CSS = `
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; overflow: hidden; background: #000; color: #fff;
+      font: 12px system-ui, sans-serif; user-select: none; }
+    video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    [hidden] { display: none !important; }
+    .ui { position: absolute; inset: 0; opacity: 0; transition: opacity .15s;
+      background: linear-gradient(transparent 40%, rgba(0,0,0,.75)), rgba(0,0,0,.25); }
+    body:hover .ui, .ui:focus-within, body.paused .ui { opacity: 1; }
+    .center { position: absolute; inset: 0 0 44px; display: flex; align-items: center;
+      justify-content: center; gap: 12px; }
+    .bottom { position: absolute; left: 12px; right: 12px; bottom: 6px; }
+    .row { display: flex; align-items: center; height: 32px; }
+    .time { flex: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0;
+      border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+    button:hover { background: rgba(255,255,255,.2); }
+    button.play { width: 44px; height: 44px; background: rgba(255,255,255,.25); }
+    button.play:hover { background: rgba(255,255,255,.4); }
+    :focus-visible { outline: 2px solid #a8c7fa; outline-offset: 1px; }
+    svg { width: 20px; height: 20px; fill: currentColor; pointer-events: none; }
+    .play svg { width: 26px; height: 26px; }
+    input { appearance: none; display: block; margin: 0; height: 16px; background: none; cursor: pointer; }
+    input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
+      background: linear-gradient(to right, #a8c7fa var(--fill, 0%), rgba(255,255,255,.35) var(--fill, 0%)); }
+    input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4px;
+      border-radius: 50%; background: #a8c7fa; }
+    .seek { width: 100%; }
+    .volume { display: flex; align-items: center; border-radius: 16px; }
+    .volume input { width: 0; opacity: 0; transition: width .15s, opacity .15s; }
+    .volume:hover, .volume:focus-within { background: rgba(0,0,0,.4); }
+    .volume:hover input, .volume:focus-within input { width: 84px; opacity: 1; margin: 0 6px 0 8px; }
+    .level { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); padding: 4px 10px;
+      border-radius: 12px; background: rgba(0,0,0,.7); opacity: 0; transition: opacity .2s; }
+    .level.on { opacity: 1; }
+  `;
+
+  const ICONS = {
+    play: "M8 5v14l11-7z",
+    pause: "M6 5h4v14H6zM14 5h4v14h-4z",
+    back: "M11 18V6l-8.5 6zM20 18V6l-8.5 6z",
+    forward: "M4 18l8.5-6L4 6zM13 18l8.5-6L13 6z",
+    previous: "M6 6h2v12H6zM18 18V6l-8.5 6z",
+    next: "M16 6h2v12h-2zM6 18l8.5-6L6 6z",
+    high: "M3 9v6h4l5 5V4L7 9zM16.5 12A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z",
+    low: "M3 9v6h4l5 5V4L7 9zM16.5 12A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z",
+    muted: "M3 9v6h4l5 5V4L7 9zM21 9.4 19.6 8 17.5 10.1 15.4 8 14 9.4l2.1 2.1L14 13.6 15.4 15l2.1-2.1L19.6 15l1.4-1.4-2.1-2.1z",
+  };
+
+  const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+  function formatTime(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    const pad = (n) => String(n).padStart(2, "0");
+    const h = Math.floor(s / 3600);
+    const m = Math.floor(s / 60) % 60;
+    return (h ? h + ":" + pad(m) : m) + ":" + pad(s % 60);
+  }
+
+  // Previous/next only exist where the site has buttons for them (YouTube).
+  function siteButton(name) {
+    const el = document.querySelector(`.ytp-${name === "previous" ? "prev" : name}-button`);
+    return el && getComputedStyle(el).display !== "none" ? el : null;
+  }
+
+  // Throws where Chrome does not allow copying the picture: copy-protected
+  // video, or media from another site without permission headers.
+  function capture(v) {
+    if (v.mediaKeys) throw new DOMException("copy-protected video", "NotSupportedError");
+    return v.captureStream();
+  }
+
+  // Opens the window on `video`. Rejects if that is not possible here.
+  // `onClose` runs once when the window goes away, whoever closed it.
+  async function open(video, onClose) {
+    let stream = capture(video);
+    const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+    const width = ratio >= 1 ? 480 : 270;
+    let win;
+    try {
+      win = await documentPictureInPicture.requestWindow({ width, height: Math.round(width / ratio) });
+    } catch (err) {
+      stopStream();
+      throw err;
+    }
+    const doc = win.document;
+
+    let source = null; // the page's video being shown and controlled
+    let unbind = null; // removes the listeners on it
+    let chosen = null; // volume picked in this window, kept for the next video
+    let settleUntil = 0; // the page may reset the volume until then
+    let levelTimer = 0;
+
+    // -------------------------------------------------------------- layout
+
+    const sheet = new win.CSSStyleSheet();
+    sheet.replaceSync(CSS);
+    doc.adoptedStyleSheets = [sheet];
+
+    function el(tag, className, ...children) {
+      const e = doc.createElement(tag);
+      if (className) e.className = className;
+      e.append(...children);
+      return e;
+    }
+
+    function setIcon(btn, icon, label) {
+      if (btn.dataset.icon !== icon) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = doc.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        const path = doc.createElementNS(ns, "path");
+        path.setAttribute("d", ICONS[icon]);
+        svg.append(path);
+        btn.replaceChildren(svg);
+        btn.dataset.icon = icon;
+      }
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+    }
+
+    function button(className, icon, label, onClick) {
+      const b = el("button", className);
+      setIcon(b, icon, label);
+      b.addEventListener("click", onClick);
+      return b;
+    }
+
+    function slider(className, label, max, step, onInput) {
+      const i = el("input", className);
+      i.type = "range";
+      i.min = 0;
+      i.max = max;
+      i.step = step;
+      i.setAttribute("aria-label", label);
+      i.addEventListener("input", () => onInput(Number(i.value)));
+      return i;
+    }
+
+    function setSlider(input, value) {
+      input.value = value;
+      input.style.setProperty("--fill", (100 * value) / (Number(input.max) || 1) + "%");
+    }
+
+    const picture = el("video");
+    picture.muted = true; // the sound comes from the page's own video
+    // A paused video sends no frames, so its still picture is drawn here.
+    const still = el("canvas");
+    const previous = button("", "previous", "Previous video", () => clickSite("previous"));
+    const next = button("", "next", "Next video", () => clickSite("next"));
+    const play = button("play", "play", "Play", togglePlay);
+    const seek = slider("seek", "Position", 0, "any", (t) => {
+      source.currentTime = t;
+      showTime();
+    });
+    const time = el("div", "time");
+    const mute = button("mute", "high", "Mute", toggleMute);
+    const volume = slider("", "Volume", 1, 0.01, setVolume);
+    const level = el("div", "level");
+
+    doc.title = document.title;
+    doc.body.append(
+      picture,
+      still,
+      el(
+        "div",
+        "ui",
+        el(
+          "div",
+          "center",
+          previous,
+          button("", "back", `Back ${SKIP_S} seconds`, () => skip(-SKIP_S)),
+          play,
+          button("", "forward", `Forward ${SKIP_S} seconds`, () => skip(SKIP_S)),
+          next
+        ),
+        el("div", "bottom", seek, el("div", "row", time, el("div", "volume", volume, mute)))
+      ),
+      level
+    );
+
+    // ------------------------------------------------------------ controls
+
+    function togglePlay() {
+      if (source.paused || source.ended) source.play().catch(() => {});
+      else source.pause();
+    }
+
+    function skip(seconds) {
+      const end = Number.isFinite(source.duration) ? source.duration : Infinity;
+      source.currentTime = clamp(source.currentTime + seconds, 0, end);
+      showTime();
+    }
+
+    function clickSite(name) {
+      const b = siteButton(name);
+      if (b) b.click();
+    }
+
+    function setVolume(value) {
+      const v = clamp(Math.round(value * 100) / 100, 0, 1);
+      chosen = { volume: v, muted: v === 0 };
+      applyChosen();
+      flashLevel();
+    }
+
+    function toggleMute() {
+      const silent = source.muted || source.volume === 0;
+      // Unmuting at zero would stay silent, so go to an audible level.
+      chosen = { volume: silent ? source.volume || 0.5 : source.volume, muted: !silent };
+      applyChosen();
+      flashLevel();
+    }
+
+    function applyChosen() {
+      source.volume = chosen.volume;
+      source.muted = chosen.muted;
+      showVolume();
+    }
+
+    function flashLevel() {
+      level.textContent = source.muted ? "Muted" : Math.round(source.volume * 100) + "%";
+      level.classList.add("on");
+      clearTimeout(levelTimer);
+      levelTimer = setTimeout(() => level.classList.remove("on"), 900);
+    }
+
+    // ------------------------------------------------------------- display
+
+    function showTime() {
+      const d = source.duration;
+      const finite = Number.isFinite(d) && d > 0;
+      seek.hidden = !finite;
+      if (finite) {
+        seek.max = d;
+        setSlider(seek, source.currentTime);
+      }
+      time.textContent = finite
+        ? `${formatTime(source.currentTime)} / ${formatTime(d)}`
+        : d === Infinity
+          ? "Live"
+          : "";
+    }
+
+    function showPlaying() {
+      const paused = source.paused || source.ended;
+      setIcon(play, paused ? "play" : "pause", paused ? "Play" : "Pause");
+      doc.body.classList.toggle("paused", paused);
+      if (paused) drawStill();
+    }
+
+    function showVolume() {
+      const v = source.muted ? 0 : source.volume;
+      setSlider(volume, v);
+      volume.setAttribute("aria-valuetext", Math.round(v * 100) + "%");
+      setIcon(mute, v === 0 ? "muted" : v < 0.5 ? "low" : "high", v === 0 ? "Unmute" : "Mute");
+    }
+
+    function showSiteButtons() {
+      previous.hidden = !siteButton("previous");
+      next.hidden = !siteButton("next");
+    }
+
+    function drawStill() {
+      if (source.readyState < 2 || !source.videoWidth) return;
+      still.width = source.videoWidth;
+      still.height = source.videoHeight;
+      still.getContext("2d").drawImage(source, 0, 0);
+      still.hidden = false;
+    }
+
+    // Uncover the live picture once it really has a new frame.
+    function hideStillOnFrame() {
+      picture.requestVideoFrameCallback(() => {
+        if (!source.paused) still.hidden = true;
+      });
+    }
+
+    function onVolumeChange() {
+      if (chosen && (source.volume !== chosen.volume || source.muted !== chosen.muted)) {
+        if (Date.now() < settleUntil) {
+          // The page is setting up the next video with its own volume.
+          applyChosen();
+          return;
+        }
+        // Changed on the page itself: follow it.
+        chosen = { volume: source.volume, muted: source.muted };
+      }
+      showVolume();
+    }
+
+    // -------------------------------------------------------------- source
+
+    function stopStream() {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+    }
+
+    // Show `v`. Also called for the same element when it gets a new source,
+    // because the old copy stops at the end of the old source.
+    function attach(v) {
+      if (source) {
+        const fresh = capture(v); // may throw: keep the old state then
+        stopStream();
+        stream = fresh;
+        settleUntil = Date.now() + SETTLE_MS;
+      }
+      if (unbind) unbind();
+      source = v;
+
+      const events = {
+        timeupdate: showTime,
+        durationchange: showTime,
+        seeked: () => {
+          showTime();
+          if (source.paused) drawStill();
+        },
+        play: showPlaying,
+        playing: () => {
+          showPlaying();
+          hideStillOnFrame();
+        },
+        pause: showPlaying,
+        ended: showPlaying,
+        volumechange: onVolumeChange,
+        // The next video starts loading; attach() follows once it is ready.
+        emptied: () => (settleUntil = Date.now() + LOAD_MS),
+      };
+      for (const t in events) v.addEventListener(t, events[t]);
+      unbind = () => {
+        for (const t in events) v.removeEventListener(t, events[t]);
+      };
+
+      picture.srcObject = stream;
+      picture.play().catch(() => {});
+      drawStill();
+      hideStillOnFrame();
+      if (chosen) applyChosen();
+      refresh();
+    }
+
+    function refresh() {
+      doc.title = document.title;
+      showTime();
+      showPlaying();
+      showVolume();
+      showSiteButtons();
+    }
+
+    // -------------------------------------------------------------- window
+
+    doc.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        if (!e.deltaY) return;
+        const now = source.muted ? 0 : source.volume;
+        setVolume(now + (e.deltaY < 0 ? VOLUME_STEP : -VOLUME_STEP));
+      },
+      { passive: false }
+    );
+
+    doc.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const now = source.muted ? 0 : source.volume;
+      const onButton = e.target.localName === "button";
+      if (e.key === "ArrowUp") setVolume(now + VOLUME_STEP);
+      else if (e.key === "ArrowDown") setVolume(now - VOLUME_STEP);
+      else if (e.key === "ArrowLeft" && e.target !== volume) skip(-SKIP_S);
+      else if (e.key === "ArrowRight" && e.target !== volume) skip(SKIP_S);
+      else if (e.key === "m") toggleMute();
+      else if (e.key === " " && !onButton) togglePlay();
+      else return;
+      e.preventDefault();
+    });
+
+    win.addEventListener(
+      "pagehide",
+      () => {
+        clearTimeout(levelTimer);
+        if (unbind) unbind();
+        stopStream();
+        onClose();
+      },
+      { once: true }
+    );
+
+    attach(video);
+
+    return {
+      get video() {
+        return source;
+      },
+      attach,
+      refresh,
+      close: () => win.close(),
+    };
+  }
+
+  window.__pipSyncPlayer = {
+    // Chrome only allows this kind of window from the top page.
+    supported: () => window === top && "documentPictureInPicture" in window,
+    open,
+  };
+})();

@@ -5,14 +5,20 @@
 <title>PiP Sync options</title>
 <style>
   body { font: 14px system-ui, sans-serif; margin: 16px; min-width: 320px; }
-  label { display: flex; gap: 8px; align-items: flex-start; }
+  label { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 12px; }
   small { color: #666; display: block; margin-top: 4px; }
 </style>
 </head>
 <body>
   <label>
+    <input type="checkbox" id="slider">
+    <span>Use the floating window with a volume slider
+      <small>Turn off to always use Chrome's own window, whose volume button can
+      only mute. Takes effect the next time you open the window.</small></span>
+  </label>
+  <label>
     <input type="checkbox" id="resync">
-    <span>Refresh the floating window when the page switches to another video
+    <span>Refresh Chrome's own window when the page switches to another video
       <small>Fixes the picture getting stuck on the old video when you click "next"
       while the tab is visible in a split or tiled window. Turn off if you see a
       brief flicker you don't want.</small></span>

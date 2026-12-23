@@ -20,6 +20,11 @@
 //                           element's new source
 //   * element removed    -> PiP closes; reopen it on the new video using the
 //                           gesture of the click that started the next video
+//
+// By default the video opens in the extension's own window (player.js), which
+// has a volume slider. The controller follows video changes there too, but only
+// has to point the window at the new video. The steps above are for Chrome's
+// window, used where ours is not possible or is turned off in the options.
 (() => {
   "use strict";
 
@@ -31,17 +36,18 @@
   const TICK_MS = 1000;
   const REACQUIRE_WINDOW_MS = 15000;
 
-  const settings = { resync: true };
-  try {
-    chrome.storage.sync.get({ resync: true }, (v) => {
-      if (v) settings.resync = v.resync !== false;
-    });
-    chrome.storage.onChanged.addListener((changes) => {
-      if (changes.resync) settings.resync = changes.resync.newValue !== false;
-    });
-  } catch (_) {
-    /* storage unavailable: keep defaults */
-  }
+  const settings = { resync: true, slider: true };
+  const settingsReady = (async () => {
+    try {
+      chrome.storage.onChanged.addListener((changes) => {
+        for (const k in changes) if (k in settings) settings[k] = changes[k].newValue !== false;
+      });
+      const v = await chrome.storage.sync.get(settings);
+      for (const k in settings) settings[k] = v[k] !== false;
+    } catch (_) {
+      /* storage unavailable: keep defaults */
+    }
+  })();
 
   const state = {
     wanted: false, // the user asked for PiP and has not closed it
@@ -54,6 +60,8 @@
   };
 
   let placeholder = null;
+  let player = null; // our own floating window, while it is open
+  let opening = false;
 
   // ---------------------------------------------------------------- helpers
 
@@ -213,7 +221,31 @@
     }
   }
 
+  // Open our own window. Returns false if this page or video can't use it.
+  async function openPlayer(v) {
+    const factory = window.__pipSyncPlayer;
+    if (!factory || !factory.supported()) return false;
+    try {
+      player = await factory.open(v, () => {
+        player = null;
+        // Chrome also closes our window when the page opens a regular one.
+        if (document.pictureInPictureElement) return;
+        state.wanted = false;
+        stopTicking();
+      });
+      bind(v);
+      return true;
+    } catch (err) {
+      console.debug("PiP Sync: using Chrome's window instead", err);
+      return false;
+    }
+  }
+
   async function exit() {
+    if (player) {
+      player.close();
+      return;
+    }
     state.wanted = false;
     state.reacquireUntil = 0;
     stopTicking();
@@ -228,6 +260,10 @@
 
   function sync(reason) {
     if (!state.wanted || state.switching > 0) return;
+    if (player) {
+      syncPlayer();
+      return;
+    }
     const current = document.pictureInPictureElement;
 
     if (current && current === placeholder) {
@@ -268,6 +304,25 @@
     }
   }
 
+  // Our own window can be pointed at any video at any time, without a gesture.
+  function syncPlayer() {
+    const current = player.video;
+    const best = bestVideo({ playingOnly: true });
+    let target = current;
+    if (best && best !== current && shouldMoveTo(current, best)) target = best;
+    if (srcKeyOf(current) !== state.srcKey) state.needsRebind = true;
+    if ((target !== current || state.needsRebind) && target.readyState >= 2) {
+      try {
+        player.attach(target);
+        bind(target);
+        return;
+      } catch (err) {
+        console.debug("PiP Sync: cannot show this video", err);
+      }
+    }
+    player.refresh();
+  }
+
   function shouldMoveTo(current, candidate) {
     if (!current.isConnected) return true;
     if (!isPlaying(current)) return !candidate.muted || current.muted;
@@ -296,7 +351,7 @@
     const v = e.target;
     if (!(v instanceof HTMLVideoElement) || v === placeholder || !state.wanted) return;
     if (e.type === "loadstart" || e.type === "emptied") {
-      if (v === document.pictureInPictureElement) state.needsRebind = true;
+      if (v === (player ? player.video : document.pictureInPictureElement)) state.needsRebind = true;
       return;
     }
     // loadeddata / playing / play
@@ -327,7 +382,7 @@
     if (e.__pipSyncSeen) return;
     e.__pipSyncSeen = true;
     setTimeout(() => {
-      if (state.switching > 0 || document.pictureInPictureElement) return;
+      if (state.switching > 0 || player || document.pictureInPictureElement) return;
       if (!state.wanted) return;
       if (left.isConnected && state.reacquireUntil < Date.now()) {
         // The user closed the floating window.
@@ -367,7 +422,12 @@
 
   // ---------------------------------------------------------- toggle
 
-  function toggle() {
+  async function toggle() {
+    if (opening) return;
+    if (player) {
+      exit();
+      return;
+    }
     if (document.pictureInPictureElement && document.pictureInPictureElement !== placeholder) {
       exit();
       return;
@@ -376,9 +436,15 @@
     // so several frames do not fight over the window.
     const v = bestVideo({ playingOnly: true }) || (window === top ? bestVideo() : null);
     if (!v) return;
-    state.wanted = true;
-    startTicking();
-    enter(v);
+    opening = true;
+    try {
+      await settingsReady;
+      state.wanted = true;
+      startTicking();
+      if (!settings.slider || !(await openPlayer(v))) await enter(v);
+    } finally {
+      opening = false;
+    }
   }
 
   window.__pipSyncController = { toggle, sync, state };
