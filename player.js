@@ -39,6 +39,7 @@
     button.play:hover { background: rgba(255,255,255,.4); }
     :focus-visible { outline: 2px solid #a8c7fa; outline-offset: 1px; }
     svg { width: 20px; height: 20px; fill: currentColor; pointer-events: none; }
+    .skip svg { width: 26px; height: 26px; }
     .play svg { width: 26px; height: 26px; }
     input { appearance: none; display: block; margin: 0; height: 16px; background: none; cursor: pointer; }
     input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
@@ -55,11 +56,15 @@
     .level.on { opacity: 1; }
   `;
 
+  // The "10" inside the circled arrows; keep in step with SKIP_S.
+  const TEN =
+    "M10.89 16h-.85v-3.26l-1.01.31v-.69l1.77-.63h.09V16zm4.28-1.76c0 .32-.03.6-.1.82s-.17.42-.29.57-.28.26-.45.33-.37.1-.59.1-.41-.03-.59-.1-.33-.18-.46-.33-.23-.34-.3-.57-.11-.5-.11-.82v-.74c0-.32.03-.6.1-.82s.17-.42.29-.57.28-.26.45-.33.37-.1.59-.1.41.03.59.1.33.18.46.33.23.34.3.57.11.5.11.82v.74zm-.85-.86c0-.19-.01-.35-.04-.48s-.07-.23-.12-.31-.11-.14-.19-.17-.16-.05-.25-.05-.18.02-.25.05-.14.09-.19.17-.09.18-.12.31-.04.29-.04.48v.97c0 .19.01.35.04.48s.07.24.12.32.11.14.19.17.16.05.25.05.18-.02.25-.05.14-.09.19-.17.09-.19.11-.32.04-.29.04-.48v-.97z";
+
   const ICONS = {
     play: "M8 5v14l11-7z",
     pause: "M6 5h4v14H6zM14 5h4v14h-4z",
-    back: "M11 18V6l-8.5 6zM20 18V6l-8.5 6z",
-    forward: "M4 18l8.5-6L4 6zM13 18l8.5-6L13 6z",
+    back: "M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z" + TEN,
+    forward: "M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z" + TEN,
     previous: "M6 6h2v12H6zM18 18V6l-8.5 6z",
     next: "M16 6h2v12h-2zM6 18l8.5-6L6 6z",
     high: "M3 9v6h4l5 5V4L7 9zM16.5 12A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z",
@@ -189,9 +194,9 @@
           "div",
           "center",
           previous,
-          button("", "back", `Back ${SKIP_S} seconds`, () => skip(-SKIP_S)),
+          button("skip", "back", `Back ${SKIP_S} seconds`, () => skip(-SKIP_S)),
           play,
-          button("", "forward", `Forward ${SKIP_S} seconds`, () => skip(SKIP_S)),
+          button("skip", "forward", `Forward ${SKIP_S} seconds`, () => skip(SKIP_S)),
           next
         ),
         el("div", "bottom", seek, el("div", "row", time, el("div", "volume", volume, mute)))

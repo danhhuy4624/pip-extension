@@ -25,6 +25,9 @@ for:
 - videos inside an embedded frame,
 - video files from another site that Chrome won't let the extension copy.
 
+Chrome always shows a bar with the site's address at the top of the slider
+window; extensions can't remove it. Chrome's own window has no such bar.
+
 To always use Chrome's window, turn the slider window off on the options page.
 
 ## The fix: PiP stays in sync when you click "next"
