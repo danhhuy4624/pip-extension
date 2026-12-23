@@ -10,13 +10,11 @@ you can move and resize.
 - **Volume slider**: hover the volume button in the floating window. Scrolling
   over the window or pressing the up and down arrows also changes the volume,
   and clicking the button still mutes.
-- **Takes the video's shape**: the slider window opens without empty bands,
-  whether the video is wide, square or vertical. Chrome only lets it change size
-  on a click or key press, so after you drag its edge, or when the next video
-  starts by itself in another shape, it snaps into shape the next time you click
-  or press a key in it. A window you drag larger than about a quarter of the
-  screen keeps the size you gave it, because Chrome won't let the extension
-  set one that large.
+- **Keeps the video's shape**: the slider window opens without empty bands,
+  whether the video is wide, square or vertical. When you drag an edge, it snaps
+  back to the video's shape as soon as you stop, and it changes shape when the
+  next video has another one. Chrome doesn't let an extension make it larger
+  than about a quarter of the screen.
 - Needs only `activeTab`, `scripting` and `storage`: it reads nothing until
   you click it.
 
@@ -78,7 +76,8 @@ To change the shortcut, go to `chrome://extensions/shortcuts`.
 ## Files
 
 - `manifest.json`: extension manifest (MV3).
-- `background.js`: on toolbar click or shortcut, injects `content.js` into every frame.
+- `background.js`: on toolbar click or shortcut, injects `content.js` into every
+  frame. Also resizes the floating window for `player.js`.
 - `content.js`: picks the video, toggles PiP, and keeps it in sync.
 - `player.js`: the floating window with the volume slider.
 - `options.html`, `options.js`: the re-sync setting.
