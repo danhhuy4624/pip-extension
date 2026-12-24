@@ -5,13 +5,19 @@
 // content.js installs itself once per frame (it persists across YouTube's
 // in-page navigation) and then toggles Picture-in-Picture.
 chrome.action.onClicked.addListener((tab) => {
-  if (!tab || tab.id == null) return;
+  if (tab && tab.id != null) toggle({ tabId: tab.id, allFrames: true });
+});
+
+function toggle(target) {
   chrome.scripting
-    .executeScript({
-      target: { tabId: tab.id, allFrames: true },
-      files: ["player.js", "content.js"],
-    })
+    .executeScript({ target, files: ["player.js", "content.js"] })
     .catch((err) => console.warn("PiP Sync: cannot run on this page:", err && err.message));
+}
+
+// youtube-menu.js: the user picked "Floating window" in YouTube's own menu.
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (!message || message.type !== "togglePip" || !sender.tab) return;
+  toggle({ tabId: sender.tab.id, frameIds: [sender.frameId] });
 });
 
 // player.js asks to resize its floating window. Chrome lets a page do that only
