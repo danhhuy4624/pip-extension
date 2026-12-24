@@ -95,6 +95,46 @@
     return v.captureStream();
   }
 
+  // ---------------------------------------------------------------- cover
+  //
+  // While the window is open, the page's video shows a black panel, so the same
+  // picture isn't moving in two places. The video has to keep playing: pausing
+  // it would freeze the copy too. So its picture is moved out of its own box,
+  // which doesn't affect the copy, the page's layout or the video's controls.
+
+  const COVER_IMAGE =
+    "data:image/svg+xml," +
+    encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="280" height="72" viewBox="0 0 280 72">
+        <path fill="#aaa" transform="translate(124 4) scale(1.33)" d="M21 3H3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H3V5h18zm-2-8h-8v6h8z"/>
+        <text x="140" y="62" fill="#aaa" font-family="system-ui, sans-serif" font-size="15" text-anchor="middle">Playing in the floating window</text>
+      </svg>`
+    );
+  const COVER_STYLE = {
+    "object-position": "0 -100000px",
+    "background-color": "#000",
+    "background-image": `url("${COVER_IMAGE}")`,
+    "background-position": "center",
+    "background-repeat": "no-repeat",
+    "background-size": "min(280px, 80%) auto",
+  };
+
+  // Returns a function that puts the video's own styles back.
+  function cover(v) {
+    const old = Object.keys(COVER_STYLE).map((name) => [
+      name,
+      v.style.getPropertyValue(name),
+      v.style.getPropertyPriority(name),
+    ]);
+    for (const name in COVER_STYLE) v.style.setProperty(name, COVER_STYLE[name], "important");
+    return () => {
+      for (const [name, value, priority] of old) {
+        if (value) v.style.setProperty(name, value, priority);
+        else v.style.removeProperty(name);
+      }
+    };
+  }
+
   // ---------------------------------------------------------------- window size
   //
   // The window should have the shape of the video, so there are no empty bands.
@@ -169,6 +209,7 @@
 
     let source = null; // the page's video being shown and controlled
     let unbind = null; // removes the listeners on it
+    let uncover = null; // shows its picture on the page again
     let chosen = null; // volume picked in this window, kept for the next video
     let settleUntil = 0; // the page may reset the volume until then
     let levelTimer = 0;
@@ -390,7 +431,9 @@
         settleUntil = Date.now() + SETTLE_MS;
       }
       if (unbind) unbind();
+      if (uncover) uncover();
       source = v;
+      uncover = cover(v);
 
       const events = {
         timeupdate: showTime,
@@ -544,6 +587,7 @@
         clearTimeout(levelTimer);
         clearTimeout(resizeTimer);
         if (unbind) unbind();
+        if (uncover) uncover();
         stopStream();
         onClose();
       },

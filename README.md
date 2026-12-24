@@ -17,6 +17,10 @@ you can move and resize.
   back to the video's shape as soon as you stop, and it changes shape when the
   next video has another one. Chrome doesn't let an extension make it larger
   than about a quarter of the screen.
+- **Hides the original**: while the slider window is open, the video on the page
+  is a black panel saying "Playing in the floating window". It keeps playing
+  underneath, because the window shows a live copy of it. Closing the window
+  brings the picture back. Chrome's own window does the same.
 - On other sites it has no access until you click it (`activeTab`). On
   www.youtube.com it has standing access, because the entry in YouTube's menu has
   to be added by a small script on the page. That script does nothing until you
