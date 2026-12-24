@@ -4,6 +4,12 @@ Watch a video in a small floating window while you do other things on your
 computer. PiP Sync is a free extension for Google Chrome. "PiP" is short for
 picture-in-picture.
 
+
+<img width="1591" height="701" alt="Screenshot 2026-12-24 085853" src="https://github.com/user-attachments/assets/48e7aab7-316b-4b0b-9e82-21cbdbbec1ef" />
+
+
+
+
 - **Stays on top** of your other windows, and you can move and resize it.
 - **Follows along** when YouTube goes to the next video, instead of getting stuck
   on the old one.
