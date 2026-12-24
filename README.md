@@ -6,6 +6,8 @@ you can move and resize.
 
 - **Toolbar button** or **Alt+P**: toggles Picture-in-Picture on the main
   video of the tab (the largest playing video, across iframes).
+- **Right-click menu on YouTube**: right-click the video and pick **Floating
+  window**. Picking it again closes the window.
 - Works on YouTube, Vimeo, Netflix and most other sites that use `<video>`.
 - **Volume slider**: hover the volume button in the floating window. Scrolling
   over the window or pressing the up and down arrows also changes the volume,
@@ -15,8 +17,10 @@ you can move and resize.
   back to the video's shape as soon as you stop, and it changes shape when the
   next video has another one. Chrome doesn't let an extension make it larger
   than about a quarter of the screen.
-- Needs only `activeTab`, `scripting` and `storage`: it reads nothing until
-  you click it.
+- On other sites it has no access until you click it (`activeTab`). On
+  www.youtube.com it has standing access, because the entry in YouTube's menu has
+  to be added by a small script on the page. That script does nothing until you
+  right-click.
 
 ## Two kinds of floating window
 
@@ -77,8 +81,10 @@ To change the shortcut, go to `chrome://extensions/shortcuts`.
 
 - `manifest.json`: extension manifest (MV3).
 - `background.js`: on toolbar click or shortcut, injects `content.js` into every
-  frame. Also resizes the floating window for `player.js`.
+  frame. Does the same for the YouTube menu entry, and resizes the floating
+  window for `player.js`.
 - `content.js`: picks the video, toggles PiP, and keeps it in sync.
 - `player.js`: the floating window with the volume slider.
+- `youtube-menu.js`: adds "Floating window" to YouTube's right-click menu.
 - `options.html`, `options.js`: the re-sync setting.
 - `icons/`: toolbar icons.
